@@ -27,25 +27,20 @@ medvault/
 └── docker-compose.yml
 ```
 
-## Quick Local Setup
+## Quick Local Setup (Windows PowerShell)
 
-1. **Install dependencies**:
-   ```bash
-   npm install
-   ```
-2. **Configure environment variables**:
-   Copy `.env.example` to `.env` and configure `MONGODB_URI`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, and optionally Cloudflare R2 credentials (`STORAGE_DRIVER=local` works out-of-the-box for local development).
-3. **Create the initial Super Admin**:
-   ```bash
-   npm run seed:superadmin
-   ```
-4. **Run dev servers (frontend + backend)**:
-   ```bash
-   npm run dev
-   ```
-   - Frontend: `http://localhost:5173`
-   - Backend API: `http://localhost:5000/api`
-   - Health check: `http://localhost:5000/api/health`
+```powershell
+cd C:\Users\Rushikesh\.gemini\antigravity\scratch\medvault
+npm install
+copy .env.example .env
+# Edit .env with your MONGODB_URI (STORAGE_DRIVER=local and UPLOADS_DIR=./uploads are pre-configured)
+npm run seed:superadmin
+npm run dev
+```
+
+- Frontend: `http://localhost:5173`
+- Backend API: `http://localhost:5000/api`
+- Health check: `http://localhost:5000/api/health`
 
 ## Scripts
 

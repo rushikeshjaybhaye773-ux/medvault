@@ -21,16 +21,9 @@ export const env = {
   JWT_ACCESS_EXPIRES_IN: process.env.JWT_ACCESS_EXPIRES_IN || '15m',
   JWT_REFRESH_EXPIRES_IN: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
 
-  STORAGE_DRIVER: (process.env.STORAGE_DRIVER ||
-    (process.env.R2_ACCESS_KEY_ID && process.env.R2_SECRET_ACCESS_KEY ? 'r2' : 'local')) as
-    | 'r2'
-    | 'local',
-
-  R2_ACCOUNT_ID: process.env.R2_ACCOUNT_ID || '',
-  R2_ACCESS_KEY_ID: process.env.R2_ACCESS_KEY_ID || '',
-  R2_SECRET_ACCESS_KEY: process.env.R2_SECRET_ACCESS_KEY || '',
-  R2_BUCKET_NAME: process.env.R2_BUCKET_NAME || 'medvault-private',
-  R2_ENDPOINT: process.env.R2_ENDPOINT || '',
+  // Local file storage directory (development & testing)
+  STORAGE_DRIVER: 'local' as const,
+  UPLOADS_DIR: process.env.UPLOADS_DIR || path.resolve(process.cwd(), 'uploads'),
 
   // 10 GB default = 10 * 1024 * 1024 * 1024
   MAX_STORAGE_BYTES: parseInt(process.env.MAX_STORAGE_BYTES || '10737418240', 10),
