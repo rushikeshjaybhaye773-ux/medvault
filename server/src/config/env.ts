@@ -21,9 +21,16 @@ export const env = {
   JWT_ACCESS_EXPIRES_IN: process.env.JWT_ACCESS_EXPIRES_IN || '15m',
   JWT_REFRESH_EXPIRES_IN: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
 
-  // Local file storage directory (development & testing)
-  STORAGE_DRIVER: 'local' as const,
+  // Storage Driver: "local" (default for dev) | "b2" (Backblaze B2 S3-compatible)
+  STORAGE_DRIVER: (process.env.STORAGE_DRIVER === 'b2' ? 'b2' : 'local') as 'local' | 'b2',
   UPLOADS_DIR: process.env.UPLOADS_DIR || path.resolve(process.cwd(), 'uploads'),
+
+  // Backblaze B2 Object Storage (Private Bucket)
+  B2_ENDPOINT: process.env.B2_ENDPOINT || '',
+  B2_REGION: process.env.B2_REGION || '',
+  B2_BUCKET: process.env.B2_BUCKET || '',
+  B2_KEY_ID: process.env.B2_KEY_ID || '',
+  B2_APPLICATION_KEY: process.env.B2_APPLICATION_KEY || '',
 
   // 10 GB default = 10 * 1024 * 1024 * 1024
   MAX_STORAGE_BYTES: parseInt(process.env.MAX_STORAGE_BYTES || '10737418240', 10),

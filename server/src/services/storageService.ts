@@ -1,3 +1,16 @@
+import {
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
+  CreateMultipartUploadCommand,
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+  S3Client,
+  UploadPartCommand,
+} from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import fs from 'fs/promises';
 import path from 'path';
 import jwt from 'jsonwebtoken';
@@ -5,6 +18,39 @@ import { v4 as uuidv4 } from 'uuid';
 import { env } from '../config/env.js';
 
 const UPLOADS_ROOT = path.resolve(env.UPLOADS_DIR);
+
+let b2Client: S3Client | null = null;
+
+export function isB2Configured(): boolean {
+  return (
+    env.STORAGE_DRIVER === 'b2' &&
+    Boolean(env.B2_ENDPOINT) &&
+    Boolean(env.B2_REGION) &&
+    Boolean(env.B2_BUCKET) &&
+    Boolean(env.B2_KEY_ID) &&
+    Boolean(env.B2_APPLICATION_KEY)
+  );
+}
+
+function getB2Client(): S3Client {
+  if (!b2Client) {
+    if (!isB2Configured()) {
+      throw new Error(
+        'Backblaze B2 is selected (STORAGE_DRIVER=b2) but B2_ENDPOINT, B2_REGION, B2_BUCKET, B2_KEY_ID, or B2_APPLICATION_KEY is missing.'
+      );
+    }
+    b2Client = new S3Client({
+      endpoint: env.B2_ENDPOINT,
+      region: env.B2_REGION,
+      credentials: {
+        accessKeyId: env.B2_KEY_ID,
+        secretAccessKey: env.B2_APPLICATION_KEY,
+      },
+      forcePathStyle: true,
+    });
+  }
+  return b2Client;
+}
 
 export function generateObjectKey(userId: string, mediaType: string, ext: string): string {
   const datePrefix = new Date().toISOString().slice(0, 10);
@@ -33,8 +79,8 @@ export function getLocalFilePath(objectKey: string): string {
 }
 
 export const storageService = {
-  getDriver(): 'local' {
-    return 'local';
+  getDriver(): 'local' | 'b2' {
+    return isB2Configured() ? 'b2' : 'local';
   },
 
   async getSignedPutUrl(
@@ -42,14 +88,32 @@ export const storageService = {
     contentType: string,
     expiresIn = env.SIGNED_URL_EXPIRY_SECONDS
   ): Promise<string> {
+    if (isB2Configured()) {
+      const cmd = new PutObjectCommand({
+        Bucket: env.B2_BUCKET,
+        Key: objectKey,
+        ContentType: contentType,
+      });
+      return getSignedUrl(getB2Client(), cmd, { expiresIn });
+    }
     const token = signLocalStorageToken({ op: 'put', objectKey, contentType }, expiresIn);
     return `${env.API_URL}/api/storage/local/upload/${token}`;
   },
 
   async initiateMultipartUpload(
-    _objectKey: string,
-    _contentType: string
+    objectKey: string,
+    contentType: string
   ): Promise<{ uploadId: string }> {
+    if (isB2Configured()) {
+      const cmd = new CreateMultipartUploadCommand({
+        Bucket: env.B2_BUCKET,
+        Key: objectKey,
+        ContentType: contentType,
+      });
+      const res = await getB2Client().send(cmd);
+      if (!res.UploadId) throw new Error('Failed to initiate Backblaze B2 multipart upload.');
+      return { uploadId: res.UploadId };
+    }
     const uploadId = uuidv4();
     const partsDir = getLocalFilePath(`__multipart/${uploadId}`);
     await fs.mkdir(partsDir, { recursive: true });
@@ -62,6 +126,15 @@ export const storageService = {
     partNumber: number,
     expiresIn = env.SIGNED_URL_EXPIRY_SECONDS
   ): Promise<string> {
+    if (isB2Configured()) {
+      const cmd = new UploadPartCommand({
+        Bucket: env.B2_BUCKET,
+        Key: objectKey,
+        UploadId: uploadId,
+        PartNumber: partNumber,
+      });
+      return getSignedUrl(getB2Client(), cmd, { expiresIn });
+    }
     const token = signLocalStorageToken(
       { op: 'part', objectKey, uploadId, partNumber },
       expiresIn
@@ -75,6 +148,19 @@ export const storageService = {
     parts: Array<{ partNumber: number; etag: string }>
   ): Promise<void> {
     const sorted = [...parts].sort((a, b) => a.partNumber - b.partNumber);
+    if (isB2Configured()) {
+      const cmd = new CompleteMultipartUploadCommand({
+        Bucket: env.B2_BUCKET,
+        Key: objectKey,
+        UploadId: uploadId,
+        MultipartUpload: {
+          Parts: sorted.map((p) => ({ PartNumber: p.partNumber, ETag: p.etag })),
+        },
+      });
+      await getB2Client().send(cmd);
+      return;
+    }
+
     const destPath = getLocalFilePath(objectKey);
     await fs.mkdir(path.dirname(destPath), { recursive: true });
     const partsDir = getLocalFilePath(`__multipart/${uploadId}`);
@@ -88,12 +174,34 @@ export const storageService = {
     await fs.rm(partsDir, { recursive: true, force: true });
   },
 
-  async abortMultipartUpload(_objectKey: string, uploadId: string): Promise<void> {
+  async abortMultipartUpload(objectKey: string, uploadId: string): Promise<void> {
+    if (isB2Configured()) {
+      const cmd = new AbortMultipartUploadCommand({
+        Bucket: env.B2_BUCKET,
+        Key: objectKey,
+        UploadId: uploadId,
+      });
+      await getB2Client().send(cmd);
+      return;
+    }
     const partsDir = getLocalFilePath(`__multipart/${uploadId}`);
     await fs.rm(partsDir, { recursive: true, force: true });
   },
 
   async headObject(objectKey: string): Promise<{ exists: boolean; sizeBytes: number }> {
+    if (isB2Configured()) {
+      try {
+        const res = await getB2Client().send(
+          new HeadObjectCommand({
+            Bucket: env.B2_BUCKET,
+            Key: objectKey,
+          })
+        );
+        return { exists: true, sizeBytes: res.ContentLength || 0 };
+      } catch {
+        return { exists: false, sizeBytes: 0 };
+      }
+    }
     try {
       const stat = await fs.stat(getLocalFilePath(objectKey));
       return { exists: true, sizeBytes: stat.size };
@@ -108,6 +216,14 @@ export const storageService = {
     expiresIn = env.SIGNED_URL_EXPIRY_SECONDS
   ): Promise<string> {
     const safeName = path.basename(originalFileName).replace(/["\r\n]/g, '_');
+    if (isB2Configured()) {
+      const cmd = new GetObjectCommand({
+        Bucket: env.B2_BUCKET,
+        Key: objectKey,
+        ResponseContentDisposition: `attachment; filename="${safeName}"`,
+      });
+      return getSignedUrl(getB2Client(), cmd, { expiresIn });
+    }
     const token = signLocalStorageToken(
       { op: 'download', objectKey, fileName: safeName, disposition: 'attachment' },
       expiresIn
@@ -120,6 +236,15 @@ export const storageService = {
     mimeType: string,
     expiresIn = env.SIGNED_URL_EXPIRY_SECONDS
   ): Promise<string> {
+    if (isB2Configured()) {
+      const cmd = new GetObjectCommand({
+        Bucket: env.B2_BUCKET,
+        Key: objectKey,
+        ResponseContentType: mimeType,
+        ResponseContentDisposition: 'inline',
+      });
+      return getSignedUrl(getB2Client(), cmd, { expiresIn });
+    }
     const token = signLocalStorageToken(
       { op: 'inline', objectKey, mimeType, disposition: 'inline' },
       expiresIn
@@ -128,10 +253,31 @@ export const storageService = {
   },
 
   async deleteObject(objectKey: string): Promise<void> {
+    if (isB2Configured()) {
+      await getB2Client().send(
+        new DeleteObjectCommand({
+          Bucket: env.B2_BUCKET,
+          Key: objectKey,
+        })
+      );
+      return;
+    }
     await fs.rm(getLocalFilePath(objectKey), { force: true });
   },
 
-  async listObjectKeys(_prefix = 'medvault/'): Promise<Array<{ key: string; size: number }>> {
+  async listObjectKeys(prefix = 'medvault/'): Promise<Array<{ key: string; size: number }>> {
+    if (isB2Configured()) {
+      const res = await getB2Client().send(
+        new ListObjectsV2Command({
+          Bucket: env.B2_BUCKET,
+          Prefix: prefix,
+        })
+      );
+      return (res.Contents || []).map((c) => ({
+        key: c.Key || '',
+        size: c.Size || 0,
+      }));
+    }
     const results: Array<{ key: string; size: number }> = [];
     async function walk(dir: string) {
       try {
