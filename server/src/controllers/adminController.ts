@@ -220,8 +220,12 @@ export async function resetUserPassword(req: AuthenticatedRequest, res: Response
     res.status(404).json({ error: 'User not found.' });
     return;
   }
-  if (target.role === 'super_admin' && req.user!.role !== 'super_admin') {
-    res.status(403).json({ error: 'Forbidden.' });
+  if (
+    target.role === 'super_admin' &&
+    target._id.toString() !== req.user!._id.toString() &&
+    req.user!.username !== 'admin'
+  ) {
+    res.status(403).json({ error: 'Only the primary @admin can reset another Super Admin password.' });
     return;
   }
 
